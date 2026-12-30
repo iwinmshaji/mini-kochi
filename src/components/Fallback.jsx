@@ -1,10 +1,10 @@
 'use client'
 
-import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import { TILES, getJson } from '@/engine/fetch'
 import { clockText, kochiClock } from '@/lib/time'
 import { Timetable } from '@/lib/timetable'
+import Credits from './Credits'
 import LineMap from './LineMap'
 import Photo from './Photo'
 import Plate from './Plate'
@@ -62,11 +62,11 @@ export default function Fallback({ stations, line, offline, onRetry }) {
 
   return (
     <main className="backup">
-      <section className="about">
+      <section className="intro">
         <Plate ml="മിനി കൊച്ചി" hi="मिनी कोच्चि" en="Mini Kochi" />
         <h1>{offline ? 'The 3D city is out of reach' : 'This browser cannot draw the 3D city'}</h1>
         <p role="status">{offline ? 'The map server did not answer. The city opens by itself when it is back.' : 'Try another browser, or turn on graphics acceleration in its settings.'} Until then, follow the trains on this line map.</p>
-        <p className="row"><button type="button" className="big" onClick={onRetry}>Try 3D again</button><Link href="/about">About</Link></p>
+        <p className="row"><button type="button" className="big" onClick={onRetry}>Try 3D again</button><Credits /></p>
       </section>
       <section className="lines" aria-label="Line map">
         <p className="now2d"><strong>{state ? clockText(kochiClock(state.now).seconds) : '--:--'}</strong><span>{news}</span></p>

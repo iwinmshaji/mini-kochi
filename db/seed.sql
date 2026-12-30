@@ -8,7 +8,7 @@ insert into stations (id,place,name,name_ml,name_hi,lon,lat,km) values
 ('MUTT',4,'Muttom','മുട്ടം','मुट्टम',76.3336,10.0727,4.7837),
 ('KLMT',5,'Kalamassery','കളമശ്ശേരി','कलमशेरी',76.322,10.0586,6.83652),
 ('CCUV',6,'Cochin University','കൊച്ചിൻ യൂണിവേഴ്സിറ്റി','कोच्चिन यूनिवर्सिटी',76.3182,10.0467,8.2282),
-('PDPM',7,'Pathadipalam','പത്തടിപ്പോലം','पत्तडिप्पालम',76.3144,10.0361,9.47989),
+('PDPM',7,'Pathadipalam','പത്തടിപ്പാലം','पत्तडिप्पालम',76.3144,10.0361,9.47989),
 ('EDAP',8,'Edapally','ഇടപ്പള്ളി','इडप्पल्ली',76.3083,10.0251,10.87449),
 ('CGPP',9,'Changampuzha Park','ചങ്ങമ്പുഴ പാർക്ക്','चंगमपुष़ा पार्क',76.3023,10.0152,12.17632),
 ('PARV',10,'Palarivattom','പാലാരിവട്ടം','पालारिवट्टम',76.3048,10.0064,13.19792),
@@ -11682,6 +11682,6 @@ insert into stop_times (trip_id,place,station_id,arrive,depart) values
 ('WK_253',18,'CCUV',86346,86376),
 ('WK_253',19,'KLMT',86475,86505),
 ('WK_253',20,'MUTT',86625,86625);
-insert into feed (version) values ('81b29f46b61068da');
+insert into feed (version) values ('23b2107eecbe9391');
 commit;
 analyze;

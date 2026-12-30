@@ -81,6 +81,7 @@ test('the screen has no time controls and no credit lines until asked', async ({
   await openAt(page, '10:00')
   await expect(page.getByRole('slider')).toHaveCount(0)
   for (const name of ['Pause', 'Play', '1x', '10x', '60x', 'Now']) await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0)
+  await expect(page.locator('.info, footer')).toHaveCount(0)
   for (const text of ['Simulated from', 'Open-Meteo.com', 'OpenStreetMap']) await expect(page.getByText(text)).toHaveCount(0)
 })
 
@@ -91,7 +92,8 @@ test('a station shows the next trains in both directions', async ({ page }) => {
   const panel = page.locator('#panel')
   await expect(panel.locator('.en')).toHaveText('Vyttila')
   await expect(panel.locator('.way')).toHaveCount(2)
-  await expect(panel.locator('.photo a')).toHaveAttribute('href', /commons\.wikimedia\.org/)
+  await expect(panel.locator('.photo a')).toHaveCount(2)
+  await expect(panel.locator('.photo a').first()).toHaveAttribute('href', /commons\.wikimedia\.org/)
   await expect(panel.locator('.way li')).toHaveCount(6)
   const url = await page.evaluate(() => `/api/stations/VYTA/next?at=${Math.floor(Date.now() / 1000)}`)
   const { directions } = await (await page.request.get(url)).json()
@@ -164,11 +166,10 @@ test('explains itself when the browser has no 3D', async ({ page }) => {
   await expect(page.locator('.stop')).toHaveCount(25)
 })
 
-test('every station has a photo with a credit', async ({ page, request }) => {
+test('every station has a photo and the about page is gone', async ({ request }) => {
   const { stations } = await (await request.get('/api/stations')).json()
   for (const s of stations) expect((await request.get(`/photos/${s.id}.webp`)).status(), s.name).toBe(200)
-  await page.goto('/about')
-  await expect(page.locator('.credits.small li')).toHaveCount(stations.length)
+  expect((await request.get('/about')).status()).toBe(404)
 })
 
 test('one button shows the credits and the timetable notice', async ({ page }) => {
@@ -179,10 +180,6 @@ test('one button shows the credits and the timetable notice', async ({ page }) =
   for (const text of ['Simulated from the KMRL timetable valid to 31 Dec 2025. Not for travel planning.', 'Contains data provided by Kochi Metro Rail Limited', 'OpenFreeMap © OpenMapTiles Data from OpenStreetMap', 'Weather data by Open-Meteo.com']) await expect(box).toContainText(text)
   await page.keyboard.press('Escape')
   await expect(box).toHaveCount(0)
-  await page.getByRole('link', { name: 'About' }).click()
-  await expect(page.getByRole('heading', { name: 'What is real and what is not' })).toBeVisible()
-  await page.getByRole('link', { name: 'Back to the city' }).click()
-  await ready(page)
 })
 
 test('fits a phone @phone', async ({ page }) => {
@@ -255,7 +252,10 @@ test('the mouse slides, zooms, tilts and turns the map', async ({ page }) => {
   const drag = async (from, to, button = 'left') => {
     await page.mouse.move(...from)
     await page.mouse.down({ button })
-    await page.mouse.move(...to, { steps: 8 })
+    for (let i = 1; i <= 15; i++) {
+      await page.mouse.move(from[0] + (to[0] - from[0]) * i / 15, from[1] + (to[1] - from[1]) * i / 15)
+      await page.waitForTimeout(20)
+    }
     await page.mouse.up({ button })
     await still(page)
   }
@@ -263,9 +263,19 @@ test('the mouse slides, zooms, tilts and turns the map', async ({ page }) => {
   const slid = await view(page)
   expect(apart(slid, start)).toBeGreaterThan(0.001)
   await drag([640, 300], [740, 560], 'right')
+  await expect.poll(async () => Math.abs((await view(page)).pitch - slid.pitch)).toBeGreaterThan(20)
+  await expect.poll(async () => Math.abs((await view(page)).bearing - slid.bearing)).toBeGreaterThan(20)
+  await still(page)
   const flat = await view(page)
-  expect(Math.abs(flat.pitch - slid.pitch)).toBeGreaterThan(20)
-  expect(Math.abs(flat.bearing - slid.bearing)).toBeGreaterThan(20)
+  const turned = async y => {
+    const from = (await view(page)).bearing
+    await drag([600, y], [660, y], 'right')
+    return (((await view(page)).bearing - from + 540) % 360) - 180
+  }
+  const above = await turned(200)
+  const below = await turned(650)
+  expect(Math.min(Math.abs(above), Math.abs(below))).toBeGreaterThan(20)
+  expect(Math.sign(above)).toBe(Math.sign(below))
   await page.mouse.wheel(0, -400)
   await expect.poll(async () => (await view(page)).zoom).toBeGreaterThan(flat.zoom + 0.3)
   await still(page)
@@ -273,6 +283,20 @@ test('the mouse slides, zooms, tilts and turns the map', async ({ page }) => {
   const box = await page.getByRole('button', { name: 'Turn north up' }).boundingBox()
   await drag([box.x + 20, box.y + 20], [box.x - 60, box.y + 60])
   expect(Math.abs((await view(page)).bearing - before.bearing)).toBeGreaterThan(20)
+})
+
+test('a slow computer lowers the quality only after the hand lets go', async ({ page }) => {
+  await openAt(page, '10:00')
+  const level = () => page.evaluate(() => window.kochi.level)
+  await page.mouse.move(640, 300)
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.move(660, 310, { steps: 3 })
+  const before = await level()
+  await page.evaluate(() => { window.kochi.checked = 0; window.kochi.fps = () => 5 })
+  await page.waitForTimeout(1500)
+  expect(await level()).toBe(before)
+  await page.mouse.up({ button: 'right' })
+  await expect.poll(level).toBeGreaterThan(before)
 })
 
 test('zooming and tilting keep following the chosen train, sliding lets go', async ({ page }) => {
@@ -317,4 +341,40 @@ test('fingers slide, pinch, twist and tilt @phone', async ({ page }) => {
   const { pitch } = await view(page)
   await swipe([[150, 300], [260, 300]], [[150, 520], [260, 520]])
   expect(Math.abs((await view(page)).pitch - pitch)).toBeGreaterThan(20)
+})
+
+for (const where of ['a phone @phone', 'a laptop']) {
+  test(`nothing hides behind the hosting badge on ${where}`, async ({ page }) => {
+    await openAt(page, '10:00')
+    await page.evaluate(() => {
+      const badge = document.createElement('iframe')
+      badge.id = 'nl-badge-frame'
+      badge.style.cssText = 'position:fixed;right:0;bottom:0;width:197px;height:64px;border:0;z-index:99'
+      document.body.append(badge)
+      window.kochi.select({ kind: 'station', id: 'VYTA' })
+    })
+    await expect(page.locator('#panel .way')).toHaveCount(2)
+    const clash = await page.evaluate(() => {
+      const box = s => document.querySelector(s).getBoundingClientRect()
+      const hit = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+      const parts = ['#nl-badge-frame', '.camera', '.clock', '#panel']
+      return parts.flatMap((a, i) => parts.slice(i + 1).filter(b => hit(box(a), box(b))).map(b => `${a} ${b}`))
+    })
+    expect(clash).toEqual([])
+  })
+}
+
+test('Malayalam letters join as they should', async ({ page }) => {
+  await openAt(page, '10:00')
+  const [marked, plain] = await page.evaluate(async () => {
+    await document.fonts.ready
+    const ml = document.querySelector('header .ml')
+    const copy = ml.cloneNode(true)
+    copy.removeAttribute('lang')
+    copy.setAttribute('lang', 'en')
+    ml.after(copy)
+    ml.style.width = copy.style.width = 'max-content'
+    return [ml, copy].map(e => e.getBoundingClientRect().width)
+  })
+  expect(Math.abs(marked - plain)).toBeLessThan(0.5)
 })

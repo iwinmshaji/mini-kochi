@@ -51,6 +51,7 @@ export class Engine {
       minZoom: 11,
       maxZoom: 17.6,
       maxPitch: 68,
+      dragRotate: { around: 'center', movement: 'linear' },
       pixelRatio: this.basePixels,
       attributionControl: false,
       maxBounds: [[76.05, 9.78], [76.56, 10.27]],
@@ -115,6 +116,11 @@ export class Engine {
 
   #listen() {
     const { map } = this
+    const { signal } = this.#abort
+    this.pressed = new Set()
+    addEventListener('pointerdown', e => this.pressed.add(e.pointerId), { signal, capture: true })
+    for (const name of ['pointerup', 'pointercancel']) addEventListener(name, e => this.pressed.delete(e.pointerId), { signal, capture: true })
+    addEventListener('blur', () => this.pressed.clear(), { signal })
     for (const name of ['dragstart', 'zoomstart', 'rotatestart', 'pitchstart']) {
       map.on(name, ({ originalEvent: by }) => {
         if (!by) return
@@ -332,6 +338,7 @@ export class Engine {
   #tune(t) {
     if (!this.#snapshot.ready || document.hidden || this.#frames.length < 8 || t - this.#frames[0] < 1500) return
     this.checked ??= t + 1500
+    if (this.pressed.size || this.map.isMoving()) return
     if (t < this.checked || this.fps() >= LEVELS[this.level].below) return
     this.level++
     this.checked = t + 3500

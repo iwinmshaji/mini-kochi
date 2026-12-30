@@ -1,6 +1,5 @@
 'use client'
 
-import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import Camera from './Camera'
 import Clock from './Clock'
@@ -67,14 +66,13 @@ export default function City({ stations, line }) {
         <Plate as="h1" ml="മിനി കൊച്ചി" hi="मिनी कोच्चि" en="Mini Kochi" />
         <nav className="card">
           <button type="button" aria-pressed={Boolean(state?.wide)} onClick={engine?.toggleLine}>Whole line</button>
-          <Link href="/about">About</Link>
+          <Credits />
         </nav>
       </header>
       <Weather onWeather={onWeather} />
       {ready && state.panel && <Panel panel={state.panel} now={state.now} names={names} onClose={engine.close} />}
       {ready && <Clock state={state} />}
       {ready && <Camera engine={engine} top={state.top} />}
-      <Credits />
       <div id="loading" className={ready ? 'gone' : ''} role="status" aria-hidden={ready ? true : undefined}>
         <div>
           <Plate ml="മിനി കൊച്ചി" hi="मिनी कोच्चि" en="Mini Kochi" />

@@ -18,6 +18,7 @@ REQUIRED = {
     "stop_times": {"trip_id", "stop_sequence", "stop_id", "arrival_time", "departure_time"},
     "shapes": {"shape_id", "shape_pt_sequence", "shape_pt_lat", "shape_pt_lon"},
 }
+SIGNS = {("PDPM", "ml"): ("പത്തടിപ്പോലം", "പത്തടിപ്പാലം")}
 WARN_KM, FAIL_KM = 0.08, 0.25
 
 
@@ -122,7 +123,11 @@ def load(folder: Path) -> Feed:
     if (folder / "translations.txt").exists():
         for r in read(folder, "translations"):
             if r.get("table_name") == "stops":
-                names[r["record_id"]][r["language"]] = r["translation"]
+                wrong, right = SIGNS.get((r["record_id"], r["language"]), (None, None))
+                fixed = right is not None and r["translation"] == wrong
+                names[r["record_id"]][r["language"]] = right if fixed else r["translation"]
+                if fixed:
+                    notes.append(f"{stops[r['record_id']]['stop_name']} {r['language']} name corrected to match the station sign")
 
     shapes: dict[str, list] = defaultdict(list)
     for r in read(folder, "shapes"):

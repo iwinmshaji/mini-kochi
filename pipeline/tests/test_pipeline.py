@@ -39,6 +39,7 @@ def test_line_has_25_stations_in_order(feed):
     kms = [s.km for s in feed.stations]
     assert kms == sorted(kms)
     assert all(s.ml and s.hi for s in feed.stations)
+    assert next(s.ml for s in feed.stations if s.id == "PDPM") == "പത്തടിപ്പാലം"
 
 
 def test_every_source_row_is_kept(feed):
