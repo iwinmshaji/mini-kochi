@@ -1,0 +1,38 @@
+{
+  "name": "mini-kochi",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "data": "python -m pipeline data/raw/gtfs db/seed.sql",
+    "assets": "node scripts/assets.mjs",
+    "predev": "npm run assets",
+    "dev": "next dev",
+    "prebuild": "npm run assets",
+    "build": "next build",
+    "start": "next start",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "test:data": "python -m pytest pipeline",
+    "compare": "node scripts/compare.mjs"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "@mapbox/vector-tile": "^3.0.0",
+    "earcut": "^3.3.0",
+    "maplibre-gl": "^6.23.1",
+    "next": "^16.5.3",
+    "pbf": "^5.2.1",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "vitest": "^5.1.2"
+  }
+}
