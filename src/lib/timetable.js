@@ -76,16 +76,4 @@ export class Timetable {
     }
     return best === Infinity ? null : best
   }
-
-  density(day, slots) {
-    const out = new Array(slots).fill(0)
-    for (const back of [0, 1]) {
-      for (const { stops } of this.#days.get(day - back) ?? []) {
-        const from = (stops[0].arrive - back * DAY) / DAY * slots - 0.5
-        const to = (stops[stops.length - 1].depart - back * DAY) / DAY * slots - 0.5
-        for (let i = Math.max(0, Math.ceil(from)); i <= Math.min(slots - 1, Math.floor(to)); i++) out[i]++
-      }
-    }
-    return out
-  }
 }

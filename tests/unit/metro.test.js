@@ -59,11 +59,6 @@ describe('trains on the map', () => {
     expect(table.running(night)).toEqual([])
     expect(kochiClock(table.firstAfter(night)).seconds).toBe(5 * 3600)
   })
-  it('counts the same trains in the time bar as on the map', () => {
-    const day = dateToDay('2026-12-30')
-    const bars = table.density(day, 96)
-    bars.forEach((n, i) => expect(n).toBe(table.running(fromKochi(day, (i + 0.5) * 900)).length))
-  })
   it('keeps the trip details when loading fails, and tries again', async () => {
     let calls = 0
     const t = new Timetable(await getStations(), async d => { if (calls++ < 3) throw new Error('offline'); return getTimetable(d) })

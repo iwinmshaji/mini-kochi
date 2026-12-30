@@ -34,7 +34,6 @@ export default function Weather({ onWeather }) {
         {weather?.available && <b>{weather.degrees}°</b>}
         <span>{!weather ? 'Checking weather' : weather.available ? weather.words : 'Weather unavailable'}</span>
       </p>
-      <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a>
     </aside>
   )
 }

@@ -10,11 +10,26 @@ test.beforeEach(async ({ page }, info) => {
   if (!info.title.includes('@real')) await page.route(TILES, r => r.fulfill({ body: Buffer.alloc(0), contentType: 'application/x-protobuf' }))
 })
 
-async function setTime(page, clock) {
+const START = Date.UTC(2026, 11, 30) - 19_800_000
+const shift = clock => {
   const [h, m] = clock.split(':').map(Number)
-  const bar = page.getByRole('slider', { name: 'Time of day' })
-  await bar.fill(String((h * 60 + m) * 60))
-  await expect(page.locator('.when strong')).toHaveText(clock)
+  return START + (h * 60 + m) * 60_000 + 5000 - Date.now()
+}
+
+async function openAt(page, clock) {
+  await page.addInitScript(ms => {
+    const real = Date.now.bind(Date)
+    window.shift = ms
+    Date.now = () => real() + window.shift
+  }, shift(clock))
+  await page.goto('/')
+  await ready(page)
+  await expect(page.locator('.clock strong')).toHaveText(clock)
+}
+
+async function jump(page, clock) {
+  await page.evaluate(ms => { window.shift = ms }, shift(clock))
+  await expect(page.locator('.clock strong')).toHaveText(clock)
 }
 
 test('opens with real buildings and no errors @real', async ({ page }) => {
@@ -31,43 +46,46 @@ test('a visitor abroad sees Kochi time', async ({ browser }) => {
   await page.route(TILES, r => r.fulfill({ body: Buffer.alloc(0) }))
   await page.goto('/')
   await ready(page)
-  await expect(async () => expect(await page.locator('.when strong').textContent()).toBe(kochiNow())).toPass()
+  await expect(async () => expect(await page.locator('.clock strong').textContent()).toBe(kochiNow())).toPass()
   await page.close()
 })
 
-test('the time bar moves the trains and brings the night', async ({ page }) => {
-  await page.goto('/')
-  await ready(page)
-  await setTime(page, '10:00')
-  await expect(page.locator('html')).toHaveAttribute('data-night', 'no')
-  await expect(page.locator('.count')).toHaveText(/^\d+ trains running$/)
-  const before = await trains(page)
-  await setTime(page, '20:30')
-  await expect.poll(() => trains(page)).not.toBe(before)
-  await expect(page.locator('html')).toHaveAttribute('data-night', 'yes')
-  await setTime(page, '03:00')
-  await expect(page.locator('.count')).toHaveText(/^First train 0\d:\d\d$/)
+test('day, sunset and night follow the time in Kochi', async ({ page }) => {
+  await openAt(page, '12:00')
+  const sky = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--haze'))
+  const night = value => expect(page.locator('html')).toHaveAttribute('data-night', value)
+  await night('no')
+  const noon = await sky()
+  await jump(page, '18:05')
+  await expect.poll(sky).not.toBe(noon)
+  const dusk = await sky()
+  await jump(page, '20:30')
+  await night('yes')
+  await expect.poll(sky).not.toBe(dusk)
+  await expect(page.locator('.count')).toHaveText(/^\d+ trains by timetable$/)
+  await jump(page, '03:00')
+  await night('yes')
+  await expect(page.locator('.count')).toHaveText('First train 05:00')
+  await jump(page, '07:30')
+  await night('no')
 })
 
-test('play, pause, speed and Now work', async ({ page }) => {
-  await page.goto('/')
-  await ready(page)
-  await setTime(page, '10:00')
-  await page.getByRole('button', { name: 'Pause' }).click()
-  const still = await trains(page)
-  await page.waitForTimeout(700)
-  expect(await trains(page)).toBe(still)
-  await page.getByRole('button', { name: '60x' }).click()
-  await expect(page.locator('.when strong')).toHaveText('10:02')
-  await page.getByRole('button', { name: 'Now' }).click()
-  await expect(async () => expect(await page.locator('.when strong').textContent()).toBe(kochiNow())).toPass()
+test('trains move by themselves in real time', async ({ page }) => {
+  await openAt(page, '10:00')
+  const before = await trains(page)
+  await expect.poll(() => trains(page)).not.toBe(before)
+  await jump(page, '10:01')
+})
+
+test('the screen has no time controls and no credit lines until asked', async ({ page }) => {
+  await openAt(page, '10:00')
+  await expect(page.getByRole('slider')).toHaveCount(0)
+  for (const name of ['Pause', 'Play', '1x', '10x', '60x', 'Now']) await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0)
+  for (const text of ['Simulated from', 'Open-Meteo.com', 'OpenStreetMap']) await expect(page.getByText(text)).toHaveCount(0)
 })
 
 test('a station shows the next trains in both directions', async ({ page }) => {
-  await page.goto('/')
-  await ready(page)
-  await setTime(page, '12:00')
-  await page.getByRole('button', { name: 'Pause' }).click()
+  await openAt(page, '12:00')
   await page.getByRole('button', { name: 'Whole line' }).click()
   await page.getByRole('button', { name: 'Vyttila' }).click()
   const panel = page.locator('#panel')
@@ -75,7 +93,7 @@ test('a station shows the next trains in both directions', async ({ page }) => {
   await expect(panel.locator('.way')).toHaveCount(2)
   await expect(panel.locator('.photo a')).toHaveAttribute('href', /commons\.wikimedia\.org/)
   await expect(panel.locator('.way li')).toHaveCount(6)
-  const url = await page.evaluate(() => `/api/stations/VYTA/next?at=${Math.floor(window.kochi.clock.now() / 1000)}`)
+  const url = await page.evaluate(() => `/api/stations/VYTA/next?at=${Math.floor(Date.now() / 1000)}`)
   const { directions } = await (await page.request.get(url)).json()
   const clock = s => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }).format(s * 1000)
   await expect(panel.locator('.way time')).toHaveText(directions.flatMap(l => l.slice(0, 3).map(t => clock(t.leaves))))
@@ -84,10 +102,7 @@ test('a station shows the next trains in both directions', async ({ page }) => {
 })
 
 test('clicking a train follows it', async ({ page }) => {
-  await page.goto('/')
-  await ready(page)
-  await setTime(page, '10:03')
-  await page.evaluate(() => window.kochi.home())
+  await openAt(page, '10:03')
   const spot = () => page.evaluate(() => {
     const { metro } = window.kochi.scene
     const seen = metro.trains.map(t => window.kochi.scene.screen(t.x, t.y, t.z)).filter(p => p && p.x > 260 && p.x < 900 && p.y > 170 && p.y < 600)
@@ -100,7 +115,7 @@ test('clicking a train follows it', async ({ page }) => {
   await expect(page.locator('#tip')).toBeVisible()
   await expect.poll(() => page.evaluate(() => Boolean(window.kochi.follow))).toBe(true)
   const a = await page.evaluate(() => window.kochi.map.getCenter().toArray())
-  await page.getByRole('button', { name: '10x' }).click()
+  await jump(page, '10:06')
   await expect.poll(async () => {
     const b = await page.evaluate(() => window.kochi.map.getCenter().toArray())
     return Math.hypot(a[0] - b[0], a[1] - b[1])
@@ -122,7 +137,7 @@ test('comes back when train times load late', async ({ page }) => {
   await ready(page)
   await expect(page.locator('.count')).toHaveText('No train times. Retrying.')
   down = false
-  await expect(page.locator('.count')).toHaveText(/running|First train/, { timeout: 25_000 })
+  await expect(page.locator('.count')).toHaveText(/by timetable|First train/, { timeout: 25_000 })
 })
 
 test('shows trains on a line map when the 3D map is down, then recovers', async ({ page }) => {
@@ -156,12 +171,14 @@ test('every station has a photo with a credit', async ({ page, request }) => {
   await expect(page.locator('.credits.small li')).toHaveCount(stations.length)
 })
 
-test('credits and the timetable notice are always shown', async ({ page }) => {
+test('one button shows the credits and the timetable notice', async ({ page }) => {
   await page.goto('/')
   await ready(page)
-  await expect(page.locator('footer')).toContainText('Simulated from the KMRL timetable valid to 31 Dec 2025. Not for travel planning.')
-  await expect(page.locator('footer')).toContainText('Contains data provided by Kochi Metro Rail Limited')
-  await expect(page.locator('.maplibregl-ctrl-attrib')).toContainText('OpenStreetMap')
+  await page.getByRole('button', { name: 'Credits' }).click()
+  const box = page.locator('#credits')
+  for (const text of ['Simulated from the KMRL timetable valid to 31 Dec 2025. Not for travel planning.', 'Contains data provided by Kochi Metro Rail Limited', 'OpenFreeMap © OpenMapTiles Data from OpenStreetMap', 'Weather data by Open-Meteo.com']) await expect(box).toContainText(text)
+  await page.keyboard.press('Escape')
+  await expect(box).toHaveCount(0)
   await page.getByRole('link', { name: 'About' }).click()
   await expect(page.getByRole('heading', { name: 'What is real and what is not' })).toBeVisible()
   await page.getByRole('link', { name: 'Back to the city' }).click()
@@ -175,8 +192,8 @@ test('fits a phone @phone', async ({ page }) => {
   await page.getByRole('button', { name: 'Whole line' }).tap()
   await page.getByRole('button', { name: 'Vyttila' }).tap()
   await expect(page.locator('#panel .way')).toHaveCount(2)
-  const [panel, dock] = await Promise.all(['#panel', '.dock'].map(s => page.locator(s).boundingBox()))
-  expect(panel.y + panel.height).toBeLessThanOrEqual(dock.y)
+  const [panel, clock] = await Promise.all(['#panel', '.clock'].map(s => page.locator(s).boundingBox()))
+  expect(panel.y + panel.height).toBeLessThanOrEqual(clock.y)
 })
 
 for (const where of ['a phone @phone', 'a laptop']) {
@@ -200,3 +217,104 @@ for (const where of ['a phone @phone', 'a laptop']) {
     expect(clash).toEqual([])
   })
 }
+
+const view = page => page.evaluate(() => {
+  const { map } = window.kochi
+  return { pitch: map.getPitch(), bearing: map.getBearing(), zoom: map.getZoom(), at: map.getCenter().toArray() }
+})
+const apart = (a, b) => Math.hypot(a.at[0] - b.at[0], a.at[1] - b.at[1])
+const still = page => expect.poll(async () => {
+  const a = await view(page)
+  await page.waitForTimeout(200)
+  const b = await view(page)
+  return Math.abs(a.pitch - b.pitch) + Math.abs(a.zoom - b.zoom) + Math.abs(a.bearing - b.bearing)
+}).toBeLessThan(0.001)
+
+test('the buttons switch to the top view and back, zoom and turn north', async ({ page }) => {
+  await openAt(page, '10:00')
+  const button = page.getByRole('button', { name: 'Top view' })
+  await button.click()
+  await expect.poll(async () => (await view(page)).pitch).toBeLessThan(0.5)
+  await expect(button).toHaveAttribute('aria-pressed', 'true')
+  const { zoom } = await view(page)
+  await page.getByRole('button', { name: 'Zoom in' }).click()
+  await expect.poll(async () => (await view(page)).zoom).toBeGreaterThan(zoom + 0.9)
+  await still(page)
+  await page.getByRole('button', { name: 'Zoom out' }).click()
+  await expect.poll(async () => (await view(page)).zoom).toBeLessThan(zoom + 0.1)
+  await page.getByRole('button', { name: 'Turn north up' }).click()
+  await expect.poll(async () => Math.abs((await view(page)).bearing)).toBeLessThan(0.5)
+  await button.click()
+  await expect.poll(async () => (await view(page)).pitch).toBeGreaterThan(55)
+  await expect(button).toHaveAttribute('aria-pressed', 'false')
+})
+
+test('the mouse slides, zooms, tilts and turns the map', async ({ page }) => {
+  await openAt(page, '10:00')
+  const start = await view(page)
+  const drag = async (from, to, button = 'left') => {
+    await page.mouse.move(...from)
+    await page.mouse.down({ button })
+    await page.mouse.move(...to, { steps: 8 })
+    await page.mouse.up({ button })
+    await still(page)
+  }
+  await drag([640, 420], [440, 380])
+  const slid = await view(page)
+  expect(apart(slid, start)).toBeGreaterThan(0.001)
+  await drag([640, 300], [740, 560], 'right')
+  const flat = await view(page)
+  expect(Math.abs(flat.pitch - slid.pitch)).toBeGreaterThan(20)
+  expect(Math.abs(flat.bearing - slid.bearing)).toBeGreaterThan(20)
+  await page.mouse.wheel(0, -400)
+  await expect.poll(async () => (await view(page)).zoom).toBeGreaterThan(flat.zoom + 0.3)
+  await still(page)
+  const before = await view(page)
+  const box = await page.getByRole('button', { name: 'Turn north up' }).boundingBox()
+  await drag([box.x + 20, box.y + 20], [box.x - 60, box.y + 60])
+  expect(Math.abs((await view(page)).bearing - before.bearing)).toBeGreaterThan(20)
+})
+
+test('zooming and tilting keep following the chosen train, sliding lets go', async ({ page }) => {
+  await openAt(page, '10:03')
+  await page.evaluate(() => window.kochi.select({ kind: 'train', key: window.kochi.scene.metro.trains.find(t => !t.stopped).key }))
+  const follows = value => expect.poll(() => page.evaluate(() => Boolean(window.kochi.follow))).toBe(value)
+  await follows(true)
+  await page.getByRole('button', { name: 'Top view' }).click()
+  await follows(true)
+  await page.mouse.move(500, 400)
+  await page.mouse.wheel(0, 200)
+  await follows(true)
+  await page.mouse.down()
+  await page.mouse.move(380, 330, { steps: 6 })
+  await page.mouse.up()
+  await page.waitForTimeout(600)
+  await follows(false)
+})
+
+test('fingers slide, pinch, twist and tilt @phone', async ({ page }) => {
+  await openAt(page, '10:00')
+  const cdp = await page.context().newCDPSession(page)
+  const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
+  const swipe = async (from, to) => {
+    await touch('touchStart', from)
+    for (let i = 1; i <= 12; i++) {
+      await touch('touchMove', from.map((p, n) => p.map((v, k) => v + (to[n][k] - v) * i / 12)))
+      await page.waitForTimeout(16)
+    }
+    await touch('touchEnd', [])
+    await still(page)
+  }
+  const a = await view(page)
+  await swipe([[200, 420]], [[90, 360]])
+  const slid = await view(page)
+  expect(apart(slid, a)).toBeGreaterThan(0.0005)
+  await swipe([[170, 420], [240, 420]], [[90, 420], [320, 420]])
+  const pinched = await view(page)
+  expect(pinched.zoom).toBeGreaterThan(slid.zoom + 0.5)
+  await swipe([[130, 420], [280, 420]], [[180, 340], [230, 500]])
+  expect(Math.abs((await view(page)).bearing - pinched.bearing)).toBeGreaterThan(20)
+  const { pitch } = await view(page)
+  await swipe([[150, 300], [260, 300]], [[150, 520], [260, 520]])
+  expect(Math.abs((await view(page)).pitch - pitch)).toBeGreaterThan(20)
+})

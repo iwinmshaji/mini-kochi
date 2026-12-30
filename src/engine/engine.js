@@ -1,14 +1,15 @@
-import { AttributionControl, Map as MapView, setWorkerUrl } from 'maplibre-gl'
+import { Map as MapView, setWorkerUrl } from 'maplibre-gl'
 import { Timetable } from '@/lib/timetable'
-import { WEEKDAYS, clockText, fromKochi, kochiClock } from '@/lib/time'
+import { WEEKDAYS, clockText, kochiClock } from '@/lib/time'
 import { TILES, getJson } from './fetch.js'
-import { Track, lerp, toLonLat } from './geo.js'
+import { Track, clamp, lerp, smooth, toLonLat } from './geo.js'
 import { Labels } from './labels.js'
 import { Scene } from './scene.js'
-import { SimClock } from './simclock.js'
 import { css, palette, sun } from './sky.js'
 import { colours, style } from './style.js'
 
+const FLAT = 20
+const TILTED = 60
 const NONE = { top: 0, bottom: 0, left: 0, right: 0 }
 const HOME = 'MGRD'
 const LEVELS = [
@@ -30,7 +31,6 @@ export class Engine {
     this.mobile = Math.min(innerWidth, innerHeight) < 600
     this.reduced = reduced
     this.onFail = onFail
-    this.clock = new SimClock()
     this.table = new Timetable(stations, date => getJson(`/api/timetable?date=${date}`))
     this.track = new Track(line.points, line.km)
     this.scene = new Scene(this.track, stations, { mobile: this.mobile })
@@ -57,7 +57,6 @@ export class Engine {
       canvasContextAttributes: { antialias: this.basePixels < 1.5 },
       fadeDuration: 0
     })
-    this.map.addControl(new AttributionControl({ compact: false }), 'bottom-right')
     this.labels = new Labels({ tags, tip, stations, onPick: id => this.select({ kind: 'station', id }) })
     this.scene.after = () => this.labels.draw(this)
     this.#listen()
@@ -96,7 +95,7 @@ export class Engine {
   }
 
   async #loadTrains() {
-    const { day } = kochiClock(this.clock.now())
+    const { day } = kochiClock(Date.now())
     try {
       await this.table.ensure(day)
     } catch (error) {
@@ -117,8 +116,20 @@ export class Engine {
   #listen() {
     const { map } = this
     for (const name of ['dragstart', 'zoomstart', 'rotatestart', 'pitchstart']) {
-      map.on(name, e => { if (e.originalEvent) this.follow = null })
+      map.on(name, ({ originalEvent: by }) => {
+        if (!by) return
+        clearTimeout(this.soon)
+        const slide = name === 'dragstart' && !(by.touches?.length > 1)
+        if (slide) this.held = null
+        else if (this.follow && this.selected?.kind === 'train') this.held = this.follow
+        this.follow = null
+      })
     }
+    map.on('moveend', () => {
+      if (!this.held) return
+      this.#followSoon(this.held, 200)
+      this.held = null
+    })
     map.on('click', e => {
       const hit = this.labels.pick(this.scene, e.point, this.mobile ? 40 : 30)
       if (hit) this.select(hit)
@@ -143,13 +154,14 @@ export class Engine {
 
   home(ms = 0) {
     const middle = this.track.metresAt(this.table.km.get(HOME))
-    const trains = this.table.running(this.clock.now())
+    const trains = this.table.running(Date.now())
       .map(t => ({ t, d: Math.abs(this.track.metresAt(t.km) - middle) }))
       .sort((a, b) => a.d - b.d)
     const best = trains.find(x => !x.t.stopped && x.d < 2600) ?? trains[0]
     const shift = this.mobile ? [-150, 60] : [-190, 40]
     this.follow = null
     const to = { ...this.view, padding: NONE }
+    if (ms && this.flat) to.pitch = 0
     if (best) {
       const p = this.track.sample(this.track.metresAt(best.t.km))
       to.center = toLonLat(p.x + shift[0], p.y + shift[1])
@@ -165,13 +177,19 @@ export class Engine {
     this.soon = setTimeout(() => { if (this.selected === selected && !this.wide) this.follow = follow }, wait)
   }
 
+  get flat() {
+    return this.map.getPitch() < FLAT
+  }
+
   showLine() {
     this.close()
     this.wide = true
     const phone = innerWidth < 600
-    this.#move(phone
-      ? { center: [76.316, 10.03], zoom: 11.05, pitch: 38, bearing: -4, padding: { ...NONE, top: 120, bottom: 240 } }
-      : { center: [76.318, 10.008], zoom: 11.95, pitch: 46, bearing: -38, padding: { ...NONE, bottom: 150 } }, 1800)
+    const flat = this.flat
+    const to = phone
+      ? { center: [76.316, 10.03], zoom: 11.2, pitch: 38, bearing: -4, padding: { ...NONE, top: 130, bottom: 110 } }
+      : { center: [76.318, 10.008], zoom: 11.95, pitch: 46, bearing: -38, padding: { ...NONE, bottom: 90 } }
+    this.#move(flat ? { ...to, pitch: 0, zoom: to.zoom - (phone ? 0.15 : 0.3), padding: { ...to.padding, top: phone ? 130 : 70 } } : to, 1800)
     this.#publish()
   }
 
@@ -190,12 +208,13 @@ export class Engine {
     if (!target) return
     this.selected = what
     this.follow = null
+    const pitch = this.wide && !this.flat ? 58 : this.map.getPitch()
     this.wide = false
     const train = what.kind === 'train'
     const wait = this.#move({
       center: toLonLat(target.x, target.y),
       zoom: Math.max(this.map.getZoom(), train ? 16.1 : 15.6),
-      pitch: Math.max(this.map.getPitch(), 58),
+      pitch,
       padding: this.#padding()
     })
     if (train) this.#followSoon({ key: what.key }, wait)
@@ -207,36 +226,53 @@ export class Engine {
     this.#publish()
   }
 
-  toggle = () => this.#time(() => this.clock.toggle())
-  setRate = rate => this.#time(() => this.clock.speed(rate))
-  setNow = () => this.#time(() => this.clock.reset())
-  seek = seconds => this.#time(() => this.clock.seek(fromKochi(kochiClock(this.clock.now()).day, seconds)))
-  #time(change) {
-    change()
-    if (this.booted) {
-      this.scene.running = this.table.running(this.clock.now())
-      this.scene.metro.update(this.scene.running)
-    }
-    this.#publish()
+  #ease(to, ms, centred) {
+    const { follow } = this
+    this.follow = null
+    const wait = this.#move(to, ms)
+    if (follow) this.#followSoon(centred ? { key: follow.key } : follow, wait)
+  }
+
+  zoom = step => {
+    this.#ease({ zoom: clamp(this.map.getZoom() + step, 11, 17.6) }, 350, true)
+  }
+
+  toggleTop = () => {
+    this.#ease({ pitch: this.flat ? TILTED : 0 }, 900)
+  }
+
+  north = () => {
+    this.#ease({ bearing: 0 }, 600)
+  }
+
+  turn = (across, up) => {
+    const { map } = this
+    map.jumpTo({ bearing: map.getBearing() - across, pitch: clamp(map.getPitch() + up, 0, 68) })
+  }
+
+  #tilt() {
+    const pitch = this.map.getPitch()
+    const bearing = this.map.getBearing()
+    const print = `${pitch.toFixed(1)} ${bearing.toFixed(1)}`
+    if (print === this.tilted) return
+    this.tilted = print
+    const { style: css } = document.documentElement
+    css.setProperty('--turn', `${(-bearing).toFixed(1)}deg`)
+    css.setProperty('--tilt', `${(pitch * 0.6).toFixed(1)}deg`)
+    css.setProperty('--sky', smooth(20, 50, pitch).toFixed(2))
   }
 
   setWeather({ rain = 0, cloud = 0 }) {
     this.sky.goal = { rain, cloud }
   }
 
-  skyAt = seconds => {
-    const p = palette(sun(fromKochi(kochiClock(this.clock.now()).day, seconds)).altitude)
-    return css(p.haze.map((v, i) => lerp(v, p.top[i], 0.62)))
-  }
-
-  density = (day, slots) => this.table.density(day, slots)
   fps = () => {
     const f = this.#frames
     return f.length < 2 ? 0 : (f.length - 1) * 1000 / (f[f.length - 1] - f[0])
   }
 
   #paint(force) {
-    const at = sun(this.clock.now())
+    const at = sun(Date.now())
     const print = [Math.round(at.altitude * 6), Math.round(at.x * 40), this.sky.rain.toFixed(2), this.sky.cloud.toFixed(2)].join()
     if (!force && print === this.#painted) return
     this.#painted = print
@@ -270,19 +306,24 @@ export class Engine {
     this.#frames.push(t)
     while (this.#frames[0] < t - 2000) this.#frames.shift()
     this.#weather(Math.min(0.1, gap / 1000))
-    this.scene.running = this.table.running(this.clock.now())
+    this.scene.running = this.table.running(Date.now())
     this.#paint()
     if (this.follow) {
       const { key, shift = [0, 0] } = this.follow
       const train = this.scene.metro.trains.find(x => x.key === key)
-      if (train) this.map.jumpTo({ center: toLonLat(train.x + shift[0], train.y + shift[1]) })
-      else this.follow = null
+      if (train) {
+        const [lon, lat] = toLonLat(train.x + shift[0], train.y + shift[1])
+        const { lng, lat: now } = this.map.getCenter()
+        const k = 1 - Math.exp(-Math.min(gap, 200) / 140)
+        this.map.jumpTo({ center: [lerp(lng, lon, k), lerp(now, lat, k)] })
+      } else this.follow = null
     }
+    this.#tilt()
     if (!(t - this.slow < 200)) {
       this.slow = t
       this.#publish()
       this.#tune(t)
-      const { day } = kochiClock(this.clock.now())
+      const { day } = kochiClock(Date.now())
       if (!this.table.has(day + 1) && !this.table.failed) this.#loadTrains()
     }
     this.map.triggerRepaint()
@@ -324,7 +365,7 @@ export class Engine {
   }
 
   #publish() {
-    const now = this.clock.now()
+    const now = Date.now()
     const { day, seconds, weekday } = kochiClock(now)
     let panel = this.selected
     if (panel?.kind === 'train') {
@@ -337,18 +378,14 @@ export class Engine {
     const next = {
       ready: Boolean(this.booted && (progress >= 1 || performance.now() - this.started > 9000 || this.#snapshot?.ready)),
       progress: Math.round(progress * 100),
-      day,
       now: Math.floor(now / 1000),
-      seconds: Math.floor(seconds),
       clock: clockText(seconds),
       weekday: WEEKDAYS[weekday],
-      playing: this.clock.playing,
-      rate: this.clock.rate,
-      live: this.clock.live,
       count,
       first: first && clockText(kochiClock(first).seconds),
       trouble: this.table.failed && !this.table.has(day),
       wide: Boolean(this.wide),
+      top: this.flat,
       panel
     }
     const print = JSON.stringify(next)

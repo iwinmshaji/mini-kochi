@@ -2,7 +2,9 @@
 
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import Dock from './Dock'
+import Camera from './Camera'
+import Clock from './Clock'
+import Credits from './Credits'
 import Fallback from './Fallback'
 import Panel from './Panel'
 import Plate from './Plate'
@@ -70,8 +72,9 @@ export default function City({ stations, line }) {
       </header>
       <Weather onWeather={onWeather} />
       {ready && state.panel && <Panel panel={state.panel} now={state.now} names={names} onClose={engine.close} />}
-      {ready && <Dock engine={engine} state={state} />}
-      <footer>Simulated from the KMRL timetable valid to 31 Dec 2025. Not for travel planning. Contains data provided by Kochi Metro Rail Limited.</footer>
+      {ready && <Clock state={state} />}
+      {ready && <Camera engine={engine} top={state.top} />}
+      <Credits />
       <div id="loading" className={ready ? 'gone' : ''} role="status" aria-hidden={ready ? true : undefined}>
         <div>
           <Plate ml="മിനി കൊച്ചി" hi="मिनी कोच्चि" en="Mini Kochi" />

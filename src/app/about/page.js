@@ -23,7 +23,7 @@ export default function About() {
       <h2>City</h2>
       <p>Roads, water and building outlines come from OpenStreetMap. Most buildings there have no height, so most heights here are estimates. Wall and roof colours, trees, windows and street lamps are decoration.</p>
       <h2>Weather and light</h2>
-      <p>The weather is the current weather in Kochi, also when you move the time bar. Day and night follow the real position of the sun.</p>
+      <p>The city always shows the time in Kochi now. Day, sunset and night follow the real position of the sun. The weather compares five forecasts for this moment and shows rain only when most of them agree.</p>
       <h2>Credits</h2>
       <ul className="credits">
         {CREDITS.map(([what, who, href]) => <li key={what}><span>{what}</span><a href={href}>{who}</a></li>)}

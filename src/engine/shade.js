@@ -75,7 +75,7 @@ void main(){
  vec3 col = uWater*(.9+.16*c);
  col = mix(col,uSky,clamp(fres*.75,0.,.6));
  float spec = pow(max(dot(reflect(-uSunDir,n),v),0.),70.);
- col += uSunCol*spec*mix(1.,.45,far)*(1.-uRain*.9);
+ col += uSunCol*spec*mix(1.,.45,far)*(1.-uRain*.9)*(1.-.94*smoothstep(.62,.9,normalize(uCam-vW).z));
  float ring = smoothstep(.8,.95,n1(p*.22+floor(uTime*7.)*13.1));
  col += ring*uRain*.10;
  float alpha = 1.-smoothstep(uNear*.72,uFar*.92,d);
